@@ -54,7 +54,7 @@ func database(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	for _, name := range []string{"00001_create_trips.sql", "00002_create_trip_status_history.sql"} {
+	for _, name := range []string{"00001_create_trips.sql", "00002_create_trip_status_history.sql", "00003_create_trip_positions.sql", "00004_index_stale_trips.sql"} {
 		raw, err := os.ReadFile("../../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
