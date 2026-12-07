@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -30,6 +29,8 @@ const (
 
 type Config struct {
 	HTTPAddr        string
+	GRPCAddr        string
+	Kafka           KafkaConfig
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 
@@ -60,7 +61,7 @@ type PositionConfig struct {
 	Workers, QueueSize        int
 }
 type PushConfig struct {
-	URL            string
+	Address        string
 	RequestTimeout time.Duration
 }
 
@@ -104,6 +105,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if err := loadPositions(&cfg.Positions, &cfg.Push); err != nil {
+		return Config{}, err
+	}
+	if cfg.GRPCAddr, err = required("GRPC_ADDR"); err != nil {
+		return Config{}, err
+	}
+	if err := loadKafka(&cfg.Kafka); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -212,14 +219,57 @@ func loadPositions(positions *PositionConfig, push *PushConfig) error {
 		return fmt.Errorf("POSITION_WORKERS and POSITION_QUEUE_SIZE must be positive")
 	}
 	positions.Workers, positions.QueueSize = int(workers), int(size)
-	if push.URL, err = required("PUSH_HTTP_URL"); err != nil {
+	if push.Address, err = required("PUSH_GRPC_ADDR"); err != nil {
 		return err
 	}
-	parsed, err := url.Parse(push.URL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return fmt.Errorf("invalid PUSH_HTTP_URL")
-	}
+
 	if push.RequestTimeout, err = positiveDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
+		return err
+	}
+	return nil
+}
+
+type KafkaConfig struct {
+	Brokers                                     []string
+	EventsTopic, CommandsTopic, DLQTopic, Group string
+	Workers                                     int
+	Timeout, ProcessingTimeout                  time.Duration
+}
+
+func loadKafka(cfg *KafkaConfig) error {
+	raw, err := required("BROKER_BROKERS")
+	if err != nil {
+		return err
+	}
+	for _, broker := range strings.Split(raw, ",") {
+		broker = strings.TrimSpace(broker)
+		if broker == "" {
+			return fmt.Errorf("BROKER_BROKERS contains an empty address")
+		}
+		cfg.Brokers = append(cfg.Brokers, broker)
+	}
+	for name, target := range map[string]*string{"TRIP_EVENTS_TOPIC": &cfg.EventsTopic, "TRIP_COMMANDS_TOPIC": &cfg.CommandsTopic, "TRIP_COMMANDS_DLQ_TOPIC": &cfg.DLQTopic, "CONSUMER_GROUP": &cfg.Group} {
+		value, err := required(name)
+		if err != nil {
+			return err
+		}
+		*target = value
+	}
+	workers, err := int32Value("CONSUMER_WORKERS")
+	if err != nil {
+		return err
+	}
+	if workers <= 0 {
+		return fmt.Errorf("CONSUMER_WORKERS must be positive")
+	}
+	cfg.Workers = int(workers)
+	if cfg.Timeout, err = positiveDuration("BROKER_REQUEST_TIMEOUT"); err != nil {
+		return err
+	}
+	if cfg.Timeout < time.Second {
+		return fmt.Errorf("BROKER_REQUEST_TIMEOUT must be at least 1s")
+	}
+	if cfg.ProcessingTimeout, err = positiveDuration("COMMAND_PROCESSING_TIMEOUT"); err != nil {
 		return err
 	}
 	return nil

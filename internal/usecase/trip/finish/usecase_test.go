@@ -19,11 +19,11 @@ import (
 func TestExecute(t *testing.T) {
 	failure := errors.New("repository failure")
 	for _, tc := range []struct {
-		name                 string
-		status               trip.Status
-		fetch, save, history error
+		name                          string
+		status                        trip.Status
+		fetch, save, history, publish error
 	}{
-		{name: "success", status: trip.StatusActive}, {name: "completed", status: trip.StatusCompleted}, {name: "missing", fetch: trip.ErrNotFound}, {name: "save error", status: trip.StatusActive, save: failure}, {name: "history error", status: trip.StatusActive, history: failure},
+		{name: "success", status: trip.StatusActive}, {name: "publish failure", status: trip.StatusActive, publish: failure}, {name: "completed", status: trip.StatusCompleted}, {name: "missing", fetch: trip.ErrNotFound}, {name: "save error", status: trip.StatusActive, save: failure}, {name: "history error", status: trip.StatusActive, history: failure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
@@ -31,6 +31,7 @@ func TestExecute(t *testing.T) {
 			history := NewMockstatusHistory(ctrl)
 			tx := NewMocktxManager(ctrl)
 			events := NewMockevents(ctrl)
+			publisher := NewMockpublisher(ctrl)
 			id := uuid.New()
 			tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 			repo.EXPECT().GetForUpdate(gomock.Any(), id).Return(model.Trip{ID: id, Status: tc.status}, tc.fetch)
@@ -50,8 +51,9 @@ func TestExecute(t *testing.T) {
 			}
 			if want == nil {
 				events.EXPECT().Record(gomock.Any(), "completed")
+				publisher.EXPECT().PublishCompleted(gomock.Any(), gomock.Any()).Return(tc.publish)
 			}
-			u := finish.New(repo, history, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), events)
+			u := finish.New(repo, history, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), events, publisher)
 			value, err := u.Execute(context.Background(), id)
 			if !errors.Is(err, want) {
 				t.Fatalf("error=%v want=%v", err, want)

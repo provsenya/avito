@@ -2,69 +2,82 @@ package push_test
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric/noop"
 	"go.uber.org/goleak"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/provsenya/avito/internal/gateway/push"
-	pushapi "github.com/provsenya/avito/internal/generated/push"
+	pb "github.com/provsenya/avito/internal/generated/push/v1"
 	"github.com/provsenya/avito/internal/model"
 )
 
 func TestMain(m *testing.M) { goleak.VerifyTestMain(m) }
 
+type stub struct {
+	pb.UnimplementedPushServiceServer
+	send func(context.Context, *pb.SendPushRequest) (*pb.SendPushResponse, error)
+}
+
+func (s *stub) SendPush(ctx context.Context, r *pb.SendPushRequest) (*pb.SendPushResponse, error) {
+	return s.send(ctx, r)
+}
+
+func fixture(t *testing.T, send func(context.Context, *pb.SendPushRequest) (*pb.SendPushResponse, error)) *push.Gateway {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	pb.RegisterPushServiceServer(server, &stub{send: send})
+	done := make(chan struct{})
+	go func() { _ = server.Serve(listener); close(done) }()
+	t.Cleanup(func() { server.Stop(); <-done })
+	gateway, err := push.New(listener.Addr().String(), time.Second, noop.NewMeterProvider().Meter("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := gateway.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return gateway
+}
+
 func TestRequest(t *testing.T) {
-	for _, status := range []int{202, 400, 429, 503} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	for _, code := range []codes.Code{codes.OK, codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted} {
+		t.Run(code.String(), func(t *testing.T) {
 			value := model.PositionRequest{TripID: uuid.New(), DriverID: uuid.New()}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var body pushapi.PushRequest
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-					t.Error(err)
+			gateway := fixture(t, func(_ context.Context, r *pb.SendPushRequest) (*pb.SendPushResponse, error) {
+				if r.RecipientId != value.DriverID.String() || r.Data["trip_id"] != value.TripID.String() || r.Kind != pb.PushKind_PUSH_KIND_REQUEST_POSITION || r.RequestId == "" {
+					t.Errorf("request=%v", r)
 				}
-				if r.URL.Path != "/api/v1/push" || r.Method != "POST" || body.Kind != pushapi.REQUESTPOSITION || body.RecipientId != value.DriverID || body.Data == nil || (*body.Data)["trip_id"] != value.TripID.String() || body.RequestId == "" {
-					t.Errorf("request=%+v", body)
-				}
-				w.WriteHeader(status)
-			}))
-			defer server.Close()
-			gateway := push.New(server.URL, time.Second)
-			defer gateway.Close()
+				return &pb.SendPushResponse{}, status.Error(code, "failure")
+			})
 			err := gateway.RequestPosition(context.Background(), value)
-			if status == 202 {
-				if err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			var statusErr *push.StatusError
-			if !errors.As(err, &statusErr) || statusErr.Status != status {
-				t.Fatalf("error=%v", err)
+			if status.Code(err) != code {
+				t.Fatalf("code=%v err=%v", code, err)
 			}
 		})
 	}
 }
 
 func TestTimeout(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		if _, err := io.Copy(io.Discard, r.Body); err != nil {
-			t.Error(err)
-		}
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-	gateway := push.New(server.URL, 20*time.Millisecond)
-	defer gateway.Close()
-	err := gateway.RequestPosition(context.Background(), model.PositionRequest{TripID: uuid.New(), DriverID: uuid.New()})
-	var statusErr *push.StatusError
-	if !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &statusErr) {
+	gateway := fixture(t, func(ctx context.Context, _ *pb.SendPushRequest) (*pb.SendPushResponse, error) {
+		<-ctx.Done()
+		return nil, status.FromContextError(ctx.Err()).Err()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := gateway.RequestPosition(ctx, model.PositionRequest{}); status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("error=%v", err)
 	}
 }
