@@ -1,0 +1,24 @@
+package finish
+
+import (
+	"context"
+
+	pb "github.com/provsenya/avito/internal/generated/trip/v1"
+	"github.com/provsenya/avito/internal/grpc/convert"
+	"github.com/provsenya/avito/internal/grpc/domainerror"
+)
+
+type Handler struct{ usecase usecase }
+
+func New(u usecase) *Handler { return &Handler{usecase: u} }
+func (h *Handler) FinishTrip(ctx context.Context, request *pb.FinishTripRequest) (*pb.Trip, error) {
+	input, err := convert.ID(request.GetTripId(), "trip_id")
+	if err != nil {
+		return nil, domainerror.Map(err)
+	}
+	value, err := h.usecase.Execute(ctx, input)
+	if err != nil {
+		return nil, domainerror.Map(err)
+	}
+	return convert.Trip(value), nil
+}
