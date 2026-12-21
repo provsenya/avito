@@ -7,7 +7,7 @@
 
 - Go версии из `go.mod`;
 - `tripgoctl`;
-- учебное окружение лабораторной 4: PostgreSQL, observability, Push Service и Redpanda;
+- учебное окружение лабораторной 5: PostgreSQL, observability, Push Service и Redpanda;
 - `protoc` для генерации protobuf-кода (`brew install protobuf`).
 
 Если `tripgoctl` установлен в `~/.local/bin`, добавьте каталог в `PATH`:
@@ -138,7 +138,7 @@ gRPC ─┼→ usecase → domain/model
 Kafka ┘     ↓
        repository → infra/postgres
 
-finish → producer → Kafka
+finish → PostgreSQL (поездка + outbox) → фоновый publisher → Kafka
 worker → gateway/push → gRPC Push Service
 
 container → конкретные реализации всех зависимостей
@@ -242,7 +242,7 @@ HTTP сохранения координаты → транзакция → от
 | `PUSH_REQUEST_TIMEOUT` | таймаут задачи и gRPC-вызова | `1s` |
 
 После `tripgoctl environment start` выполните `tripgoctl connect`, `make migrate`
-и `make run`. В `environment.toml` для текущей работы нужны `lab = 4` и
+и `make run`. В `environment.toml` для текущей работы нужны `lab = 5` и
 компоненты `postgres`, `observability`, `push`, `redpanda`. Логи заглушки:
 
 ```bash
@@ -357,11 +357,8 @@ Producer отправляет событие после commit завершен�
 `event_type=trip.completed`, `event_id`, `content-type=application/json`.
 UUID `event_id` создаётся один раз и совпадает в заголовке и теле.
 
-Ошибка публикации увеличивает `tripgo.events.published{result="error"}` и
-логируется как Error, но HTTP возвращает `200`: поездка уже завершена.
-**Событие может потеряться** при падении между commit и публикацией или при
-ошибке отправки. Повторный finish это событие не восстановит.
-Outbox и прикладные ретраи в этой работе не реализованы.
+Событие сохраняется в outbox вместе с завершением поездки. Порядок отправки и
+гарантии доставки описаны ниже.
 
 ```text
 trip.commands.v1 → проверка JSON и ключа → TxManager
@@ -426,3 +423,61 @@ gRPC использует `GracefulStop`; принудительный `Stop` в
 - `tripgo.consumer.lag` — суммарный lag группы, обновляется каждые 5 секунд.
 
 Материалы для описания PR: [проверки лабораторной 4](docs/lab4-verification.md).
+
+
+## Устойчивость
+
+Каждая попытка Push RPC, включая повторную, расходует один токен общего для
+воркеров token bucket. Под мьютексом пополняем баланс на `RPS × прошедшее время`
+до `burst`, затем списываем токен. При пустом bucket сразу освобождаем воркер.
+Если координаты по-прежнему устарели, сканер снова подберёт поездку.
+
+| Настройка | Значение | Назначение |
+|---|---|---|
+| PUSH_REQUEST_TIMEOUT | 1s | Общий бюджет Push-задачи, включая ожидание и все попытки |
+| PUSH_RETRY_MAX_ATTEMPTS | 3 | Максимум вызовов за операцию, включая первый |
+| PUSH_BACKOFF_INITIAL | 100ms | Задержка перед первым повтором |
+| PUSH_BACKOFF_MULTIPLIER | 2 | Множитель для последующих задержек |
+| PUSH_BACKOFF_MAX | 2s | Потолок задержки |
+| PUSH_BACKOFF_JITTER | 0.2 | Случайное отклонение до 20% в обе стороны с учётом потолка |
+| PUSH_RATE_LIMIT_RPS | 20 | Токенов в секунду на экземпляр сервиса |
+| PUSH_RATE_LIMIT_BURST | 40 | Вместимость bucket и начальный запас |
+| BROKER_REQUEST_TIMEOUT | 3s | Общий бюджет одной публикации в Kafka |
+| OUTBOX_POLL_INTERVAL | 1s | Период чтения outbox |
+| OUTBOX_BATCH_SIZE | 100 | Максимум событий в одной пачке |
+
+Push повторяет временные ошибки Unavailable, DeadlineExceeded, Internal и
+ResourceExhausted. Для последней учитывает Retry-After (секунды или HTTP-дата
+в gRPC metadata) и gRPC RetryInfo. Каждый повтор отправляет тот же request_id.
+Ошибки валидации и прав доступа завершают задачу сразу. Локальное исчерпание
+токенов также завершает её сразу. При отмене контекста ожидание прерывается.
+
+Kafka writer использует тот же backoff для событий и DLQ при временных ошибках
+протокола и транспорта. Метрики `tripgo.retry.attempts{operation,outcome}`
+и `tripgo.ratelimit.decisions{operation,result}` показывают повторы и решения
+лимитера.
+
+## Transactional Outbox — вариант A
+
+Выбран outbox, чтобы после успешного finish событие переживало недоступность
+Kafka. Обновление поездки, история и JSON-событие записываются одним
+`TxManager.Do`. Ошибка вставки события откатывает всю транзакцию.
+
+На каждом тике publisher выбирает готовые события с `FOR UPDATE SKIP LOCKED`.
+До фиксации результата отправки строки остаются заблокированы. Для каждой
+поездки доступно только самое раннее неопубликованное событие, даже если его
+повтор отложен или строку уже захватила другая реплика. После подтверждения
+брокера publisher записывает `published_at`. При неудаче увеличивает
+`attempts`, сохраняет `last_error` и рассчитывает `next_attempt_at`. Лимит
+попыток относится к одному вызову writer. Сама запись остаётся в БД для новых
+циклов публикации.
+
+Гарантия доставки — at-least-once при восстановлении БД и брокера. Сбой после
+подтверждения Kafka, но до commit PostgreSQL может привести к повторной
+публикации. Тело, ключ и `event_id` сохраняются при повторе. Внешний
+потребитель может распознать дубль по `event_id`.
+
+`tripgo.outbox.pending` — количество ожидающих событий,
+`tripgo.outbox.age` — возраст старейшего из них в секундах,
+`tripgo.outbox.published{result}` — результаты отправки.
+Проверки для PR — [лабораторная 5](docs/lab5-verification.md).

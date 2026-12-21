@@ -31,7 +31,7 @@ import (
 	"github.com/provsenya/avito/internal/infra/postgres"
 	"github.com/provsenya/avito/internal/infra/postgres/transaction"
 	"github.com/provsenya/avito/internal/infra/telemetry"
-	"github.com/provsenya/avito/internal/producer/tripevents"
+	outboxrepo "github.com/provsenya/avito/internal/repository/outbox"
 	triprepo "github.com/provsenya/avito/internal/repository/trip"
 	positionlist "github.com/provsenya/avito/internal/usecase/position/list"
 	positionsave "github.com/provsenya/avito/internal/usecase/position/save"
@@ -39,10 +39,12 @@ import (
 	"github.com/provsenya/avito/internal/usecase/trip/createcommand"
 	"github.com/provsenya/avito/internal/usecase/trip/finish"
 	"github.com/provsenya/avito/internal/usecase/trip/get"
+	"github.com/provsenya/avito/internal/worker/outbox"
 	"github.com/provsenya/avito/internal/worker/positions"
 )
 
 type Container struct {
+	outbox    *outbox.Publisher
 	workers   *positions.Pool
 	ticker    *positions.Ticker
 	push      *push.Gateway
@@ -75,21 +77,22 @@ func New(ctx context.Context, cfg config.Config) (_ *Container, err error) {
 		return nil, err
 	}
 	meter := t.Metrics.Meter("trip-service")
-	c.writer, err = kafka.NewWriter(cfg.Kafka, meter)
-	if err != nil {
-		return nil, err
-	}
-	publisher, err := tripevents.New(c.writer, cfg.Kafka.EventsTopic, meter)
+	c.writer, err = kafka.NewWriter(cfg.Kafka, cfg.Retry, meter)
 	if err != nil {
 		return nil, err
 	}
 	tx := transaction.NewTxManager(c.pool, cfg.Database.QueryTimeout)
+	queue := outboxrepo.New(c.pool, cfg.Database.QueryTimeout)
+	c.outbox, err = outbox.New(queue, tx, c.writer, cfg.Outbox, cfg.Kafka.EventsTopic, cfg.Retry, meter)
+	if err != nil {
+		return nil, err
+	}
 	trips := triprepo.NewTripRepository(c.pool, cfg.Database.QueryTimeout)
 	history := triprepo.NewStatusHistoryRepository(c.pool, cfg.Database.QueryTimeout)
 	create := create.New(trips, history, tx, c.logger, t)
 	get := get.New(trips)
-	finish := finish.New(trips, history, tx, c.logger, t, publisher)
-	c.push, err = push.New(cfg.Push.Address, cfg.Push.RequestTimeout, meter)
+	finish := finish.New(trips, history, tx, c.logger, t, queue)
+	c.push, err = push.New(cfg.Push, cfg.Retry, meter)
 	if err != nil {
 		return nil, err
 	}

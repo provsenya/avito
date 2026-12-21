@@ -22,6 +22,7 @@ import (
 	"github.com/provsenya/avito/internal/consumer/tripcommands"
 	"github.com/provsenya/avito/internal/infra/kafka"
 	"github.com/provsenya/avito/internal/infra/postgres/transaction"
+	"github.com/provsenya/avito/internal/infra/resilience"
 	"github.com/provsenya/avito/internal/model"
 	triprepo "github.com/provsenya/avito/internal/repository/trip"
 	"github.com/provsenya/avito/internal/testutil/database"
@@ -86,7 +87,7 @@ func TestKafkaCommandIntegration(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	writer, err := kafka.NewWriter(cfg, meter)
+	writer, err := kafka.NewWriter(cfg, resilience.Policy{Attempts: 1}, meter)
 	if err != nil {
 		t.Fatal(err)
 	}

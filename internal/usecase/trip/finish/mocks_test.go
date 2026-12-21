@@ -186,40 +186,40 @@ func (mr *MockeventsMockRecorder) Record(arg0, arg1 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Record", reflect.TypeOf((*Mockevents)(nil).Record), arg0, arg1)
 }
 
-// Mockpublisher is a mock of publisher interface.
-type Mockpublisher struct {
+// Mockoutbox is a mock of outbox interface.
+type Mockoutbox struct {
 	ctrl     *gomock.Controller
-	recorder *MockpublisherMockRecorder
+	recorder *MockoutboxMockRecorder
 	isgomock struct{}
 }
 
-// MockpublisherMockRecorder is the mock recorder for Mockpublisher.
-type MockpublisherMockRecorder struct {
-	mock *Mockpublisher
+// MockoutboxMockRecorder is the mock recorder for Mockoutbox.
+type MockoutboxMockRecorder struct {
+	mock *Mockoutbox
 }
 
-// NewMockpublisher creates a new mock instance.
-func NewMockpublisher(ctrl *gomock.Controller) *Mockpublisher {
-	mock := &Mockpublisher{ctrl: ctrl}
-	mock.recorder = &MockpublisherMockRecorder{mock}
+// NewMockoutbox creates a new mock instance.
+func NewMockoutbox(ctrl *gomock.Controller) *Mockoutbox {
+	mock := &Mockoutbox{ctrl: ctrl}
+	mock.recorder = &MockoutboxMockRecorder{mock}
 	return mock
 }
 
 // EXPECT returns an object that allows the caller to indicate expected use.
-func (m *Mockpublisher) EXPECT() *MockpublisherMockRecorder {
+func (m *Mockoutbox) EXPECT() *MockoutboxMockRecorder {
 	return m.recorder
 }
 
-// PublishCompleted mocks base method.
-func (m *Mockpublisher) PublishCompleted(arg0 context.Context, arg1 model.Trip) error {
+// EnqueueCompleted mocks base method.
+func (m *Mockoutbox) EnqueueCompleted(arg0 context.Context, arg1 model.Trip) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PublishCompleted", arg0, arg1)
+	ret := m.ctrl.Call(m, "EnqueueCompleted", arg0, arg1)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// PublishCompleted indicates an expected call of PublishCompleted.
-func (mr *MockpublisherMockRecorder) PublishCompleted(arg0, arg1 any) *gomock.Call {
+// EnqueueCompleted indicates an expected call of EnqueueCompleted.
+func (mr *MockoutboxMockRecorder) EnqueueCompleted(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishCompleted", reflect.TypeOf((*Mockpublisher)(nil).PublishCompleted), arg0, arg1)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnqueueCompleted", reflect.TypeOf((*Mockoutbox)(nil).EnqueueCompleted), arg0, arg1)
 }

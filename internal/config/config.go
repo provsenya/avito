@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/provsenya/avito/internal/infra/resilience"
 )
 
 const (
@@ -28,6 +30,8 @@ const (
 )
 
 type Config struct {
+	Retry           resilience.Policy
+	Outbox          OutboxConfig
 	HTTPAddr        string
 	GRPCAddr        string
 	Kafka           KafkaConfig
@@ -61,6 +65,8 @@ type PositionConfig struct {
 	Workers, QueueSize        int
 }
 type PushConfig struct {
+	RPS            float64
+	Burst          int
 	Address        string
 	RequestTimeout time.Duration
 }
@@ -111,6 +117,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if err := loadKafka(&cfg.Kafka); err != nil {
+		return Config{}, err
+	}
+	if err := loadResilience(&cfg); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil

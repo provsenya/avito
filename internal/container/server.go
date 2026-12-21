@@ -32,6 +32,9 @@ func (c *Container) Run(ctx context.Context) error {
 	}
 	c.workers.Start(context.WithoutCancel(ctx))
 	c.consumer.Start(context.WithoutCancel(ctx))
+	outboxCtx, stopOutbox := context.WithCancel(context.WithoutCancel(ctx))
+	outboxDone := make(chan struct{})
+	go func() { defer close(outboxDone); c.outbox.Run(outboxCtx, c.logger) }()
 	serverErrors := make(chan error, 2)
 	go func() { serverErrors <- c.server.ListenAndServe() }()
 	go func() { serverErrors <- c.grpc.Serve(listener) }()
@@ -61,6 +64,8 @@ func (c *Container) Run(ctx context.Context) error {
 		<-grpcDone
 	}
 	err = <-transports
+	stopOutbox()
+	<-outboxDone
 	err = errors.Join(err, c.consumer.Shutdown(shutdownCtx), c.workers.Shutdown(shutdownCtx))
 	cleanup := make(chan error, 1)
 	go func() { cleanup <- c.closeResources(shutdownCtx) }()
