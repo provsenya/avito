@@ -25,10 +25,10 @@ import (
 )
 
 type Telemetry struct {
-	Traces             *sdktrace.TracerProvider
-	Metrics            *sdkmetric.MeterProvider
-	Logger             *slog.Logger
-	created, completed metric.Int64Counter
+	Traces                        *sdktrace.TracerProvider
+	Metrics                       *sdkmetric.MeterProvider
+	Logger                        *slog.Logger
+	created, completed, positions metric.Int64Counter
 }
 
 func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
@@ -38,7 +38,7 @@ func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", "trip-service"), attribute.String("service.version", "lab2")))
+	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", "trip-service"), attribute.String("service.version", "lab3")))
 	if err != nil {
 		return nil, errors.Join(err, traceExporter.Shutdown(ctx), metricExporter.Shutdown(ctx))
 	}
@@ -56,7 +56,11 @@ func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Telemetry{Traces: tp, Metrics: mp, Logger: logger, created: created, completed: completed}, nil
+	positions, err := meter.Int64Counter("tripgo.positions.saved")
+	if err != nil {
+		return nil, err
+	}
+	return &Telemetry{positions: positions, Traces: tp, Metrics: mp, Logger: logger, created: created, completed: completed}, nil
 }
 
 func exporters(ctx context.Context, protocol string) (sdktrace.SpanExporter, sdkmetric.Exporter, error) {
@@ -84,6 +88,8 @@ func exporters(ctx context.Context, protocol string) (sdktrace.SpanExporter, sdk
 
 func (t *Telemetry) Record(ctx context.Context, event string) {
 	switch event {
+	case "position_saved":
+		t.positions.Add(ctx, 1)
 	case "created":
 		t.created.Add(ctx, 1)
 	case "completed":

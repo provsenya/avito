@@ -1,9 +1,10 @@
 generate:
 	go generate ./internal/...
 	go tool oapi-codegen -generate types,chi-server \
-      -include-operation-ids createTrip,getTrip,finishTrip,health,ready \
+      -include-operation-ids createTrip,getTrip,finishTrip,health,ready,createTripPosition,listTripPositions \
       -package api -o api/api.gen.go \
       contracts/trip-service.openapi.yaml
+	go tool oapi-codegen -generate types -include-operation-ids sendPush -package pushapi -o internal/generated/push/api.gen.go contracts/push-service.openapi.yaml
 
 migrate:
 	@. ./.env; go tool goose -dir migrations postgres "$$DATABASE_URL" up

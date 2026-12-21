@@ -21,7 +21,7 @@ const (
 	tripColumnList                = `id, user_id, driver_id,
 		start_latitude, start_longitude,
 		end_latitude, end_longitude,
-		price, status, started_at, finished_at`
+		price, status, started_at, finished_at, last_position_at`
 )
 
 type TripRepository struct {
@@ -176,6 +176,7 @@ func scanTrip(row pgx.Row) (trip.Trip, error) {
 		&status,
 		&value.StartedAt,
 		&value.FinishedAt,
+		&value.LastPositionAt,
 	)
 	if err != nil {
 		return trip.Trip{}, err

@@ -36,6 +36,8 @@ func (c *Container) serve(ctx context.Context) error {
 	if err != nil {
 		err = errors.Join(err, c.server.Close())
 	}
+	err = errors.Join(err, c.workers.Shutdown(shutdownCtx))
+	c.push.Close()
 	cleanup := make(chan error, 1)
 	go func() { c.pool.Close(); cleanup <- c.telemetry.Shutdown(shutdownCtx) }()
 	select {

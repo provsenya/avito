@@ -10,6 +10,8 @@ import (
 	"github.com/provsenya/avito/api"
 	"github.com/provsenya/avito/internal/domain/trip"
 	"github.com/provsenya/avito/internal/http/domainerror"
+	positionlist "github.com/provsenya/avito/internal/http/position/list"
+	positionsave "github.com/provsenya/avito/internal/http/position/save"
 	"github.com/provsenya/avito/internal/http/response"
 	"github.com/provsenya/avito/internal/http/trip/create"
 	"github.com/provsenya/avito/internal/http/trip/finish"
@@ -18,14 +20,16 @@ import (
 
 type Handler struct {
 	*create.Handler
-	Get     *get.Handler
-	Finish  *finish.Handler
-	pool    readiness
-	timeout time.Duration
+	SavePosition  *positionsave.Handler
+	ListPositions *positionlist.Handler
+	Get           *get.Handler
+	Finish        *finish.Handler
+	pool          readiness
+	timeout       time.Duration
 }
 
-func New(c *create.Handler, g *get.Handler, f *finish.Handler, pool readiness, timeout time.Duration) *chi.Mux {
-	h := &Handler{Handler: c, Get: g, Finish: f, pool: pool, timeout: timeout}
+func New(c *create.Handler, g *get.Handler, f *finish.Handler, save *positionsave.Handler, list *positionlist.Handler, pool readiness, timeout time.Duration) *chi.Mux {
+	h := &Handler{Handler: c, Get: g, Finish: f, SavePosition: save, ListPositions: list, pool: pool, timeout: timeout}
 	router := chi.NewRouter()
 	api.HandlerWithOptions(h, api.ChiServerOptions{BaseRouter: router, ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {
 		domainerror.Write(w, r, &trip.ValidationError{Field: "parameter", Message: "invalid UUID"})
@@ -53,4 +57,12 @@ func (h *Handler) Ready(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.JSON(w, http.StatusOK, api.HealthResponse{Status: api.Ok})
+}
+
+func (h *Handler) CreateTripPosition(w http.ResponseWriter, r *http.Request, id api.TripId) {
+	h.SavePosition.CreateTripPosition(w, r, id)
+}
+
+func (h *Handler) ListTripPositions(w http.ResponseWriter, r *http.Request, id api.TripId) {
+	h.ListPositions.ListTripPositions(w, r, id)
 }

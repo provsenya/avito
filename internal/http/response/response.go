@@ -41,3 +41,7 @@ func Trip(value trip.Trip) api.Trip {
 		LastPositionAt: value.LastPositionAt,
 	}
 }
+
+func Position(value trip.Position) api.TripPosition {
+	return api.TripPosition{Id: value.ID, TripId: value.TripID, Coordinates: api.Coordinates{Latitude: value.Coordinates.Latitude, Longitude: value.Coordinates.Longitude}, RecordedAt: value.RecordedAt}
+}

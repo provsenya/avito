@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -34,6 +35,8 @@ type Config struct {
 
 	Database  DatabaseConfig
 	Telemetry TelemetryConfig
+	Positions PositionConfig
+	Push      PushConfig
 
 	ReadTimeout       time.Duration
 	ReadHeaderTimeout time.Duration
@@ -51,6 +54,15 @@ type DatabaseConfig struct {
 }
 
 type TelemetryConfig struct{ Endpoint, Protocol, Sampler string }
+
+type PositionConfig struct {
+	CheckInterval, StaleAfter time.Duration
+	Workers, QueueSize        int
+}
+type PushConfig struct {
+	URL            string
+	RequestTimeout time.Duration
+}
 
 func Load() (Config, error) {
 	var cfg Config
@@ -89,6 +101,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if err := loadTelemetry(&cfg.Telemetry); err != nil {
+		return Config{}, err
+	}
+	if err := loadPositions(&cfg.Positions, &cfg.Push); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -175,4 +190,37 @@ func int32Value(name string) (int32, error) {
 		return 0, fmt.Errorf("%s: %w", name, err)
 	}
 	return int32(number), nil
+}
+
+func loadPositions(positions *PositionConfig, push *PushConfig) error {
+	var err error
+	if positions.CheckInterval, err = positiveDuration("POSITION_CHECK_INTERVAL"); err != nil {
+		return err
+	}
+	if positions.StaleAfter, err = positiveDuration("POSITION_STALE_AFTER"); err != nil {
+		return err
+	}
+	workers, err := int32Value("POSITION_WORKERS")
+	if err != nil {
+		return err
+	}
+	size, err := int32Value("POSITION_QUEUE_SIZE")
+	if err != nil {
+		return err
+	}
+	if workers <= 0 || size <= 0 {
+		return fmt.Errorf("POSITION_WORKERS and POSITION_QUEUE_SIZE must be positive")
+	}
+	positions.Workers, positions.QueueSize = int(workers), int(size)
+	if push.URL, err = required("PUSH_HTTP_URL"); err != nil {
+		return err
+	}
+	parsed, err := url.Parse(push.URL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("invalid PUSH_HTTP_URL")
+	}
+	if push.RequestTimeout, err = positiveDuration("PUSH_REQUEST_TIMEOUT"); err != nil {
+		return err
+	}
+	return nil
 }
