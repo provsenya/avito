@@ -31,7 +31,7 @@ func TestExecute(t *testing.T) {
 			history := NewMockstatusHistory(ctrl)
 			tx := NewMocktxManager(ctrl)
 			events := NewMockevents(ctrl)
-			publisher := NewMockpublisher(ctrl)
+			outbox := NewMockoutbox(ctrl)
 			id := uuid.New()
 			tx.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
 			repo.EXPECT().GetForUpdate(gomock.Any(), id).Return(model.Trip{ID: id, Status: tc.status}, tc.fetch)
@@ -50,10 +50,13 @@ func TestExecute(t *testing.T) {
 				}
 			}
 			if want == nil {
-				events.EXPECT().Record(gomock.Any(), "completed")
-				publisher.EXPECT().PublishCompleted(gomock.Any(), gomock.Any()).Return(tc.publish)
+				want = tc.publish
+				if want == nil {
+					events.EXPECT().Record(gomock.Any(), "completed")
+				}
+				outbox.EXPECT().EnqueueCompleted(gomock.Any(), gomock.Any()).Return(tc.publish)
 			}
-			u := finish.New(repo, history, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), events, publisher)
+			u := finish.New(repo, history, tx, slog.New(slog.NewTextHandler(io.Discard, nil)), events, outbox)
 			value, err := u.Execute(context.Background(), id)
 			if !errors.Is(err, want) {
 				t.Fatalf("error=%v want=%v", err, want)

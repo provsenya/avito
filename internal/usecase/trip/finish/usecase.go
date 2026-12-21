@@ -13,16 +13,16 @@ import (
 )
 
 type Usecase struct {
-	publisher publisher
-	trips     tripRepository
-	history   statusHistory
-	tx        txManager
-	logger    *slog.Logger
-	events    events
+	outbox  outbox
+	trips   tripRepository
+	history statusHistory
+	tx      txManager
+	logger  *slog.Logger
+	events  events
 }
 
-func New(trips tripRepository, history statusHistory, tx txManager, logger *slog.Logger, events events, publisher publisher) *Usecase {
-	return &Usecase{publisher: publisher, trips: trips, history: history, tx: tx, logger: logger, events: events}
+func New(trips tripRepository, history statusHistory, tx txManager, logger *slog.Logger, events events, outbox outbox) *Usecase {
+	return &Usecase{outbox: outbox, trips: trips, history: history, tx: tx, logger: logger, events: events}
 }
 
 func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (model.Trip, error) {
@@ -45,13 +45,10 @@ func (u *Usecase) Execute(ctx context.Context, id uuid.UUID) (model.Trip, error)
 		if err := u.history.Add(ctx, id, &from, trip.StatusCompleted, nil); err != nil {
 			return fmt.Errorf("save completed status: %w", err)
 		}
-		return nil
+		return u.outbox.EnqueueCompleted(ctx, value)
 	})
 	if err != nil {
 		return model.Trip{}, fmt.Errorf("finish trip: %w", err)
-	}
-	if err := u.publisher.PublishCompleted(ctx, value); err != nil {
-		u.logger.ErrorContext(ctx, "publish completed trip failed", "trip_id", value.ID, "error", err)
 	}
 	u.events.Record(ctx, "completed")
 	u.logger.InfoContext(ctx, "trip completed", "trip_id", value.ID)

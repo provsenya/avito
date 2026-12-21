@@ -3,6 +3,7 @@ package push_test
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,8 +14,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/provsenya/avito/internal/config"
 	"github.com/provsenya/avito/internal/gateway/push"
 	pb "github.com/provsenya/avito/internal/generated/push/v1"
+	"github.com/provsenya/avito/internal/infra/resilience"
 	"github.com/provsenya/avito/internal/model"
 )
 
@@ -40,7 +43,7 @@ func fixture(t *testing.T, send func(context.Context, *pb.SendPushRequest) (*pb.
 	done := make(chan struct{})
 	go func() { _ = server.Serve(listener); close(done) }()
 	t.Cleanup(func() { server.Stop(); <-done })
-	gateway, err := push.New(listener.Addr().String(), time.Second, noop.NewMeterProvider().Meter("test"))
+	gateway, err := push.New(config.PushConfig{Address: listener.Addr().String(), RequestTimeout: time.Second, RPS: 10, Burst: 4}, resilience.Policy{Attempts: 3, Initial: time.Nanosecond, Max: time.Nanosecond, Multiplier: 2}, noop.NewMeterProvider().Meter("test"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,5 +82,27 @@ func TestTimeout(t *testing.T) {
 	defer cancel()
 	if err := gateway.RequestPosition(ctx, model.PositionRequest{}); status.Code(err) != codes.DeadlineExceeded {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestRetryReusesRequest(t *testing.T) {
+	var ids []string
+	var mu sync.Mutex
+	gateway := fixture(t, func(_ context.Context, r *pb.SendPushRequest) (*pb.SendPushResponse, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		ids = append(ids, r.RequestId)
+		if len(ids) == 1 {
+			return nil, status.Error(codes.Unavailable, "temporary")
+		}
+		return &pb.SendPushResponse{}, nil
+	})
+	if err := gateway.RequestPosition(t.Context(), model.PositionRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ids) != 2 || ids[0] == "" || ids[0] != ids[1] {
+		t.Fatal(ids)
 	}
 }

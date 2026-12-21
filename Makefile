@@ -29,7 +29,7 @@ test:
 	go tool cover -func=coverage.out
 
 test-integration:
-	@set -a; . ./.env.example; . ./.env; set +a; go test -race -count=2 -tags=integration ./internal/repository/... ./internal/consumer/...
+	@set -a; . ./.env.example; . ./.env; set +a; go test -race -count=2 -tags=integration ./internal/repository/... ./internal/consumer/... ./internal/worker/outbox
 
 lint:
 	go tool golangci-lint run

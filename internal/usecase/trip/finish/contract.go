@@ -23,6 +23,6 @@ type statusHistory interface {
 }
 type events interface{ Record(context.Context, string) }
 
-type publisher interface {
-	PublishCompleted(context.Context, model.Trip) error
+type outbox interface {
+	EnqueueCompleted(context.Context, model.Trip) error
 }
