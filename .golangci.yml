@@ -42,6 +42,10 @@ linters:
           deny:
             - pkg: github.com/provsenya/avito/api
               desc: generated types belong to transport
+            - pkg: google.golang.org/grpc
+              desc: transport types stay out of business logic
+            - pkg: github.com/provsenya/avito/internal/generated
+              desc: generated types stay in adapters
             - pkg: net/http
               desc: домен не знает про транспорт
             - pkg: github.com/go-chi/chi
@@ -53,7 +57,7 @@ linters:
             - pkg: go.opentelemetry.io/otel
               desc: домен не знает про телеметрию
         transport:
-          files: ["**/internal/http/**"]
+          files: ["**/internal/http/**", "**/internal/grpc/**"]
           list-mode: lax
           deny:
             - pkg: github.com/provsenya/avito/internal/repository
@@ -67,6 +71,10 @@ linters:
           deny:
             - pkg: github.com/provsenya/avito/api
               desc: generated types belong to transport
+            - pkg: google.golang.org/grpc
+              desc: transport types stay out of business logic
+            - pkg: github.com/provsenya/avito/internal/generated
+              desc: generated types stay in adapters
             - pkg: net/http
               desc: usecase не знает про транспорт
             - pkg: github.com/go-chi/chi

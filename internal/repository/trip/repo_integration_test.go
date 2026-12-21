@@ -5,66 +5,20 @@ package triprepo_test
 import (
 	"context"
 	"errors"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/provsenya/avito/internal/domain/trip"
 	"github.com/provsenya/avito/internal/infra/postgres/transaction"
 	triprepo "github.com/provsenya/avito/internal/repository/trip"
+	testdb "github.com/provsenya/avito/internal/testutil/database"
 )
 
-func database(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	ctx := context.Background()
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		t.Fatal("DATABASE_URL is required")
-	}
-	admin, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	identifier := pgx.Identifier{schema}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+identifier); err != nil {
-		admin.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+identifier+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-		admin.Close()
-	})
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	cfg.MaxConns = 2
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	for _, name := range []string{"00001_create_trips.sql", "00002_create_trip_status_history.sql", "00003_create_trip_positions.sql", "00004_index_stale_trips.sql"} {
-		raw, err := os.ReadFile("../../../migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, strings.Split(string(raw), "-- +goose Down")[0]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return pool
-}
+func database(t *testing.T) *pgxpool.Pool { return testdb.New(t) }
 
 func value() trip.Trip {
 	return trip.Trip{ID: uuid.New(), UserID: uuid.New(), DriverID: uuid.New(), Status: trip.StatusActive, StartedAt: time.Now().UTC()}
