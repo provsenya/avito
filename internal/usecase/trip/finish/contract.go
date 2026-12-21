@@ -22,3 +22,7 @@ type statusHistory interface {
 	Add(context.Context, uuid.UUID, *trip.Status, trip.Status, *string) error
 }
 type events interface{ Record(context.Context, string) }
+
+type publisher interface {
+	PublishCompleted(context.Context, model.Trip) error
+}

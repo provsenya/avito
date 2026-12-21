@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+
+	"google.golang.org/grpc"
 
 	"github.com/provsenya/avito/internal/config"
 )
@@ -20,39 +23,56 @@ func newHTTPServer(cfg config.Config, handler http.Handler) *http.Server {
 	}
 }
 
-func (c *Container) serve(ctx context.Context) error {
-	serverErr := make(chan error, 1)
-	go func() { serverErr <- c.server.ListenAndServe() }()
-	c.logger.Info("HTTP server started", "addr", c.server.Addr)
+func (c *Container) Run(ctx context.Context) error {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.grpcAddr)
+	if err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
+		defer cancel()
+		return errors.Join(fmt.Errorf("listen gRPC: %w", err), c.closeResources(cleanup))
+	}
+	c.workers.Start(context.WithoutCancel(ctx))
+	c.consumer.Start(context.WithoutCancel(ctx))
+	serverErrors := make(chan error, 2)
+	go func() { serverErrors <- c.server.ListenAndServe() }()
+	go func() { serverErrors <- c.grpc.Serve(listener) }()
+	c.logger.InfoContext(ctx, "servers started", "http_addr", c.server.Addr, "grpc_addr", c.grpcAddr)
 	var serveErr error
 	select {
-	case serveErr = <-serverErr:
+	case serveErr = <-serverErrors:
 	case <-ctx.Done():
 		c.logger.Info("shutdown requested")
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
 	defer cancel()
-	err := c.server.Shutdown(shutdownCtx)
-	if err != nil {
-		err = errors.Join(err, c.server.Close())
+	transports := make(chan error, 1)
+	go func() {
+		err := c.server.Shutdown(shutdownCtx)
+		if err != nil {
+			err = errors.Join(err, c.server.Close())
+		}
+		transports <- err
+	}()
+	grpcDone := make(chan struct{})
+	go func() { c.grpc.GracefulStop(); close(grpcDone) }()
+	select {
+	case <-grpcDone:
+	case <-shutdownCtx.Done():
+		c.grpc.Stop()
+		<-grpcDone
 	}
-	err = errors.Join(err, c.workers.Shutdown(shutdownCtx))
-	c.push.Close()
+	err = <-transports
+	err = errors.Join(err, c.consumer.Shutdown(shutdownCtx), c.workers.Shutdown(shutdownCtx))
 	cleanup := make(chan error, 1)
-	go func() { c.pool.Close(); cleanup <- c.telemetry.Shutdown(shutdownCtx) }()
+	go func() { cleanup <- c.closeResources(shutdownCtx) }()
 	select {
 	case cleanupErr := <-cleanup:
 		err = errors.Join(err, cleanupErr)
 	case <-shutdownCtx.Done():
 		err = errors.Join(err, shutdownCtx.Err())
 	}
-	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-		err = errors.Join(err, fmt.Errorf("serve HTTP: %w", serveErr))
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) && !errors.Is(serveErr, grpc.ErrServerStopped) {
+		err = errors.Join(err, serveErr)
 	}
-	if err != nil {
-		c.logger.Error("shutdown failed", "error", err)
-		return err
-	}
-	c.logger.Info("HTTP server stopped")
-	return nil
+	c.logger.Info("servers stopped", "error", err)
+	return err
 }

@@ -38,7 +38,7 @@ func New(ctx context.Context, cfg config.Config) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
-	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", "trip-service"), attribute.String("service.version", "lab3")))
+	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithAttributes(attribute.String("service.name", "trip-service"), attribute.String("service.version", "lab4")))
 	if err != nil {
 		return nil, errors.Join(err, traceExporter.Shutdown(ctx), metricExporter.Shutdown(ctx))
 	}
